@@ -1,6 +1,13 @@
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import ApiService from '../service/ApiService';
-import type { User } from '../types';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
+import ApiService from "../service/ApiService";
+import type { User } from "../types";
 
 type AuthContextValue = {
   user: User | null;
@@ -8,77 +15,79 @@ type AuthContextValue = {
   role: string | null;
   isAuthenticated: boolean;
   login: (email: string, password: string) => Promise<void>;
-  register: (payload: { name: string; email: string; phoneNumber: number; password: string; role?: string }) => Promise<void>;
+  register: (payload: {
+    name: string;
+    email: string;
+    phoneNumber: number;
+    password: string;
+    role?: string;
+  }) => Promise<void>;
   logout: () => void;
   refreshUser: () => Promise<void>;
 };
 
-const AuthContext = createContext<AuthContextValue | undefined>(undefined);
+const AuthContext = createContext<AuthContextValue | undefined>(
+  undefined
+);
 
-const readStoredUser = () => {
-  if (typeof window === 'undefined') {
-    return null;
-  }
-
-  const storedUser = window.localStorage.getItem('user');
-  if (!storedUser) {
-    return null;
-  }
-
+const readStoredUser = (): User | null => {
   try {
-    return JSON.parse(storedUser) as User;
+    const storedUser = localStorage.getItem("user");
+    return storedUser ? JSON.parse(storedUser) : null;
   } catch {
     return null;
   }
 };
 
-export const AuthProvider = ({ children }: { children: ReactNode }) => {
-  const [user, setUser] = useState<User | null>(readStoredUser);
-  const [token, setToken] = useState<string | null>(
-    typeof window !== 'undefined' ? window.localStorage.getItem('token') : null,
+export const AuthProvider = ({
+  children,
+}: {
+  children: ReactNode;
+}) => {
+  const [user, setUser] = useState<User | null>(
+    readStoredUser()
   );
+
+  const [token, setToken] = useState<string | null>(
+    localStorage.getItem("token")
+  );
+
   const [role, setRole] = useState<string | null>(
-    typeof window !== 'undefined' ? window.localStorage.getItem('role') : null,
+    localStorage.getItem("role")
   );
 
   const normalizeUser = (rawUser: any): User | null => {
-    if (!rawUser) {
-      return null;
-    }
-
-    const phoneNumber = rawUser.phoneNumber ?? (rawUser.phone ? Number(rawUser.phone) : undefined);
-    const phone = rawUser.phone ?? (phoneNumber !== undefined ? String(phoneNumber) : undefined);
+    if (!rawUser) return null;
 
     return {
       ...rawUser,
-      phone,
-      phoneNumber,
+      phone:
+        rawUser.phone ??
+        (rawUser.phoneNumber
+          ? String(rawUser.phoneNumber)
+          : undefined),
     };
   };
 
-  const normalizeRole = (rawRole: unknown): string | null => {
-    if (rawRole == null) {
-      return null;
-    }
-
-    const normalized = String(rawRole).trim().toUpperCase();
-    return normalized.startsWith('ROLE_') ? normalized.replace(/^ROLE_/, '') : normalized;
-  };
-
   const refreshUser = async () => {
-    if (!token) {
-      return;
-    }
+    if (!token) return;
 
     try {
       const profile = await ApiService.getUserProfile();
-      const nextUser = normalizeUser(profile?.user || profile || null);
-      setUser(nextUser);
-      if (typeof window !== 'undefined' && nextUser) {
-        window.localStorage.setItem('user', JSON.stringify(nextUser));
+
+      const nextUser = normalizeUser(
+        profile?.user || profile
+      );
+
+      if (nextUser) {
+        setUser(nextUser);
+        localStorage.setItem(
+          "user",
+          JSON.stringify(nextUser)
+        );
       }
-    } catch {
-      setUser((currentUser) => currentUser);
+    } catch (error) {
+      console.error(error);
     }
   };
 
@@ -88,44 +97,93 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     }
   }, [token]);
 
-  const login = async (email: string, password: string) => {
-    const response = await ApiService.loginUser({ email, password });
-    const authToken = response?.token || response?.jwt || response?.accessToken || null;
-    const rawRole = response?.role || response?.user?.role || response?.data?.role || response?.data?.user?.role || response?.data?.roles?.[0] || response?.roles?.[0] || null;
-    const nextRole = normalizeRole(rawRole);
-    const nextUser = response?.user || response?.data?.user || response?.data || null;
+  const login = async (
+    email: string,
+    password: string
+  ) => {
+    const response = await ApiService.loginUser({
+      email,
+      password,
+    });
+
+    console.log(
+      "LOGIN RESPONSE:",
+      JSON.stringify(response, null, 2)
+    );
+
+    const authToken =
+      response?.token ||
+      response?.jwt ||
+      response?.accessToken;
 
     if (authToken) {
-      window.localStorage.setItem('token', authToken);
+      localStorage.setItem("token", authToken);
       setToken(authToken);
     }
 
-    if (nextRole) {
-      window.localStorage.setItem('role', nextRole);
-      setRole(nextRole);
+    let extractedRole: string | null = null;
+
+    // THIS IS THE IMPORTANT FIX
+    if (Array.isArray(response?.role)) {
+      const adminRole = response.role.find(
+        (r: any) => r?.authority === "ADMIN"
+      );
+
+      extractedRole =
+        adminRole?.authority ||
+        response.role[0]?.authority ||
+        null;
     }
 
-    const normalizedUser = normalizeUser(nextUser);
-    if (normalizedUser) {
-      window.localStorage.setItem('user', JSON.stringify(normalizedUser));
-      setUser(normalizedUser);
-    } else {
-      await refreshUser();
+    if (extractedRole) {
+      localStorage.setItem("role", extractedRole);
+      setRole(extractedRole);
+
+      console.log(
+        "ROLE SAVED:",
+        extractedRole
+      );
+    }
+
+    const nextUser = normalizeUser(
+      response?.user ||
+      response?.data?.user ||
+      response?.data
+    );
+
+    if (nextUser) {
+      localStorage.setItem(
+        "user",
+        JSON.stringify(nextUser)
+      );
+
+      setUser(nextUser);
     }
   };
 
-  const register = async (payload: { name: string; email: string; phoneNumber: number; password: string; role?: string }) => {
+  const register = async (payload: {
+    name: string;
+    email: string;
+    phoneNumber: number;
+    password: string;
+    role?: string;
+  }) => {
     await ApiService.registerUser(payload);
   };
 
   const logout = () => {
     ApiService.logoutUser();
+
+    localStorage.removeItem("token");
+    localStorage.removeItem("role");
+    localStorage.removeItem("user");
+
     setUser(null);
     setToken(null);
     setRole(null);
   };
 
-  const value = useMemo<AuthContextValue>(
+  const value = useMemo(
     () => ({
       user,
       token,
@@ -136,16 +194,24 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       logout,
       refreshUser,
     }),
-    [user, token, role],
+    [user, token, role]
   );
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  return (
+    <AuthContext.Provider value={value}>
+      {children}
+    </AuthContext.Provider>
+  );
 };
 
 export const useAuth = () => {
   const context = useContext(AuthContext);
+
   if (!context) {
-    throw new Error('useAuth must be used inside AuthProvider');
+    throw new Error(
+      "useAuth must be used inside AuthProvider"
+    );
   }
+
   return context;
 };
